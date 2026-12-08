@@ -68,7 +68,7 @@ async function searchWikipedia(keyword) {
     prop: "extracts",
     pageids: String(page.pageid),
     explaintext: "1",
-    exchars: "20000",
+    exchars: "1000",
     redirects: "1"
   });
 
