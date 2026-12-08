@@ -52,10 +52,11 @@ async function searchWikipedia(keyword) {
     srlimit: "5"
   });
 
-  const searchResults = searchData.query?.search || [];
+    const searchResults = searchData.query?.search || [];
 
   if (searchResults.length === 0) {
-    throw new Error("관련된 설명을 찾지 못했어요. 다른 키워드로 검색해 보세요.");
+    console.log("위키백과 검색 응답:", searchData);
+    throw new Error("검색 결과가 없어요. 다른 키워드로 검색해 보세요.");
   }
 
   // 검색 결과 중 가장 관련성 높은 문서 선택
