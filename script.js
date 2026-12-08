@@ -20,6 +20,67 @@ document.querySelectorAll(".chip").forEach(button => {
   });
 });
 
+
+// 위키백과 API 요청
+async function fetchWikipedia(params) {
+  const url = new URL("https://ko.wikipedia.org/w/api.php");
+
+  url.search = new URLSearchParams({
+    ...params,
+    format: "json",
+    formatversion: "2",
+    origin: "*"
+  }).toString();
+
+  const response = await fetch(url);
+
+  if (!response.ok) {
+    throw new Error("검색 서버에 연결할 수 없어요.");
+  }
+
+  return await response.json();
+}
+
+
+// 키워드 검색 및 상세 설명 가져오기
+async function searchWikipedia(keyword) {
+  // 1단계: 키워드와 관련된 문서 검색
+  const searchData = await fetchWikipedia({
+    action: "query",
+    list: "search",
+    srsearch: keyword,
+    srlimit: "5"
+  });
+
+  const searchResults = searchData.query?.search || [];
+
+  if (searchResults.length === 0) {
+    throw new Error("관련된 설명을 찾지 못했어요. 다른 키워드로 검색해 보세요.");
+  }
+
+  // 검색 결과 중 가장 관련성 높은 문서 선택
+  const page = searchResults[0];
+
+  // 2단계: 선택한 문서의 상세 설명 가져오기
+  const detailData = await fetchWikipedia({
+    action: "query",
+    prop: "extracts",
+    pageids: String(page.pageid),
+    explaintext: "1",
+    exchars: "5000",
+    redirects: "1"
+  });
+
+  const detailPage = detailData.query?.pages?.[0];
+
+  if (!detailPage || !detailPage.extract) {
+    throw new Error("문서 설명을 가져오지 못했어요.");
+  }
+
+  return detailPage;
+}
+
+
 // 검색
 form.addEventListener("submit", async event => {
   event.preventDefault();
@@ -32,46 +93,29 @@ form.addEventListener("submit", async event => {
 
   let requestedCount = Number(questionCountInput.value);
 
-  if (!Number.isFinite(requestedCount)) requestedCount = 3;
+  if (!Number.isFinite(requestedCount)) {
+    requestedCount = 3;
+  }
 
-  requestedCount = Math.max(1, Math.min(10, Math.floor(requestedCount)));
+  requestedCount = Math.max(
+    1,
+    Math.min(10, Math.floor(requestedCount))
+  );
+
   questionCountInput.value = requestedCount;
 
-  statusText.textContent = "상세한 정보를 찾고 있어요...";
+  statusText.textContent = "관련 정보를 검색하고 있어요...";
   searchButton.disabled = true;
+
   result.classList.add("hidden");
   feedback.classList.add("hidden");
   quizList.innerHTML = "";
 
   try {
-    const url = new URL("https://ko.wikipedia.org/w/api.php");
+    const page = await searchWikipedia(keyword);
 
-    url.search = new URLSearchParams({
-      action: "query",
-      format: "json",
-      formatversion: "2",
-      prop: "extracts",
-      titles: keyword,
-      explaintext: "1",
-      exchars: "5000",
-      origin: "*"
-    }).toString();
-
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error("검색 결과를 가져오지 못했어요.");
-    }
-
-    const data = await response.json();
-
+    // 새 검색이 시작되었다면 이전 결과 무시
     if (requestNumber !== searchNumber) return;
-
-    const page = data.query?.pages?.[0];
-
-    if (!page || page.missing || !page.extract) {
-      throw new Error("이 키워드의 설명을 찾지 못했어요.");
-    }
 
     const title = page.title || keyword;
     const extract = page.extract;
@@ -80,16 +124,22 @@ form.addEventListener("submit", async event => {
     summary.textContent = extract;
 
     const source = document.querySelector("#source-link");
-    source.href = `https://ko.wikipedia.org/wiki/${encodeURIComponent(title)}`;
 
-    currentQuestions = makeQuestions(title, extract, requestedCount);
+    source.href =
+      `https://ko.wikipedia.org/wiki/${encodeURIComponent(title)}`;
+
+    currentQuestions = makeQuestions(
+      title,
+      extract,
+      requestedCount
+    );
 
     renderQuestions(currentQuestions);
 
     result.classList.remove("hidden");
 
     statusText.textContent =
-      `검색 완료! ${currentQuestions.length}개의 문제를 만들었어요.`;
+      `"${title}" 검색 완료! ${currentQuestions.length}개의 문제를 만들었어요.`;
 
     result.scrollIntoView({
       behavior: "smooth",
@@ -99,7 +149,7 @@ form.addEventListener("submit", async event => {
   } catch (error) {
     if (requestNumber === searchNumber) {
       statusText.textContent =
-        error.message || "검색 중 문제가 생겼어요. 다시 시도해 주세요.";
+        error.message || "검색 중 문제가 생겼어요.";
     }
   } finally {
     if (requestNumber === searchNumber) {
@@ -109,7 +159,7 @@ form.addEventListener("submit", async event => {
 });
 
 
-// 문장 자르기
+// 문장 분리
 function splitSentences(text) {
   return text
     .replace(/\s+/g, " ")
@@ -119,7 +169,7 @@ function splitSentences(text) {
 }
 
 
-// 긴 문장 줄이기
+// 긴 선택지 줄이기
 function shorten(sentence) {
   const limit = 115;
 
@@ -129,12 +179,13 @@ function shorten(sentence) {
 }
 
 
-// 선택지 섞기
+// 선택지 무작위 섞기
 function shuffle(items) {
   const result = [...items];
 
   for (let i = result.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
+
     [result[i], result[j]] = [result[j], result[i]];
   }
 
@@ -146,7 +197,6 @@ function shuffle(items) {
 function makeQuestions(title, text, requestedCount = 3) {
   const sentences = splitSentences(text);
 
-  // 문장 수가 적으면 구절 단위로 보완
   let contents = [...sentences];
 
   if (contents.length < requestedCount + 1) {
@@ -158,7 +208,6 @@ function makeQuestions(title, text, requestedCount = 3) {
     contents = [...new Set([...contents, ...phrases])];
   }
 
-  // 내용이 부족한 경우 생성 가능한 수만큼 출제
   if (contents.length < 2) {
     return [{
       q: `"${title}"에 대한 설명으로 알맞은 것은 무엇일까요?`,
@@ -171,20 +220,24 @@ function makeQuestions(title, text, requestedCount = 3) {
     }];
   }
 
-  const count = Math.min(requestedCount, contents.length - 1);
+  const count = Math.min(
+    requestedCount,
+    contents.length - 1
+  );
 
   const questions = [];
   const usedAnswers = new Set();
 
   for (let i = 0; i < count; i++) {
     const targetIndex = Math.floor(
-      (i * (contents.length - 1)) / Math.max(1, count - 1)
+      i * (contents.length - 1) / Math.max(1, count - 1)
     );
 
     const answerSentence = contents[targetIndex];
     const answer = shorten(answerSentence);
 
     if (usedAnswers.has(answer)) continue;
+
     usedAnswers.add(answer);
 
     const distractors = contents
@@ -212,7 +265,7 @@ function makeQuestions(title, text, requestedCount = 3) {
 }
 
 
-// 퀴즈 출력
+// 퀴즈 화면 출력
 function renderQuestions(questions) {
   quizList.innerHTML = "";
 
@@ -225,7 +278,7 @@ function renderQuestions(questions) {
 
     card.appendChild(heading);
 
-    item.options.forEach((option, optionIndex) => {
+    item.options.forEach(option => {
       const label = document.createElement("label");
       label.className = "option";
 
@@ -286,7 +339,7 @@ document.querySelector("#check-answers").addEventListener("click", () => {
       `아직 ${currentQuestions.length - answered}문제가 남아 있어요. 모든 문제에 답해 보세요!`;
   } else {
     feedback.textContent =
-      `🎉 결과: ${score} / ${currentQuestions.length}개 정답!`;
+      `결과: ${score} / ${currentQuestions.length}개 정답!`;
   }
 
   feedback.classList.remove("hidden");
